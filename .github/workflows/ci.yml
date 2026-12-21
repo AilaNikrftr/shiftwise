@@ -9,6 +9,7 @@ jobs:
   api:
     name: API (build + tests)
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
 
@@ -22,8 +23,11 @@ jobs:
       - name: Build
         run: dotnet build ShiftWise.slnx --no-restore --configuration Release
 
+      - name: Pull SQL Server image for the integration tests
+        run: docker pull mcr.microsoft.com/mssql/server:2022-latest
+
       - name: Test
-        run: dotnet test ShiftWise.slnx --no-build --configuration Release --verbosity normal
+        run: dotnet test ShiftWise.slnx --no-build --configuration Release --logger "console;verbosity=detailed"
 
   client:
     name: Client (build + tests)

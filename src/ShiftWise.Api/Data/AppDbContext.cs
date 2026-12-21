@@ -33,7 +33,15 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
         {
             e.Property(s => s.Position).HasMaxLength(60).IsRequired();
             e.Property(s => s.Notes).HasMaxLength(500);
-            e.HasIndex(s => new { s.CompanyId, s.StartsAt });
+            // Schedule view and hours report: seek on (CompanyId, StartsAt). EmployeeId and
+            // EndsAt ride along in the leaf level so the report never needs a key lookup.
+            e.HasIndex(s => new { s.CompanyId, s.StartsAt })
+                .IncludeProperties(s => new { s.EmployeeId, s.EndsAt });
+
+            // Overlap check for one employee (usp_CreateShift and EmployeeIsBusyAsync).
+            // Also serves as the index for the EmployeeId foreign key.
+            e.HasIndex(s => new { s.EmployeeId, s.StartsAt })
+                .IncludeProperties(s => new { s.EndsAt });
 
             e.HasOne<Company>()
                 .WithMany()

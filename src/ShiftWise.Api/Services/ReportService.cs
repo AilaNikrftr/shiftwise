@@ -22,6 +22,13 @@ public class ReportService(AppDbContext db)
             throw AppException.BadRequest("'to' must be after 'from'.");
         }
 
+        // On SQL Server the grouping and date math run in dbo.usp_HoursReport.
+        // The LINQ path below is kept for the in-memory provider used by unit tests.
+        if (db.Database.IsSqlServer())
+        {
+            return await db.HoursReportAsync(me.CompanyId, from, to);
+        }
+
         var employees = await db.Users
             .Where(u => u.CompanyId == me.CompanyId && u.IsActive)
             .OrderBy(u => u.FullName)
