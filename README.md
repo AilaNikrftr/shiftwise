@@ -49,11 +49,12 @@ The sign-in page has buttons that fill these in.
 ### Tests
 
 ```bash
-dotnet test ShiftWise.slnx      # API
+dotnet test ShiftWise.slnx      # API (unit + SQL Server integration tests; needs Docker)
+dotnet test tests/ShiftWise.Api.Tests   # unit tests only, no Docker
 cd client && npm test           # client
 ```
 
-CI runs both on every push and pull request.
+CI runs both on every push and pull request. The SQL Server tests start a real SQL Server 2022 container with Testcontainers. The image is x86-64 only, so on an Apple Silicon Mac it runs under emulation and is very slow. CI (Linux x86-64) is the reference run for those.
 
 ## API
 
@@ -90,7 +91,9 @@ src/ShiftWise.Api
   Data/          EF Core DbContext, shared queries, demo seeder
   Auth/          JWT creation, claim names, CurrentUser
   Common/        AppException and the handler that turns it into ProblemDetails
-tests/ShiftWise.Api.Tests   xUnit tests against the services with EF's in-memory provider
+  Data/Sql/      T-SQL stored procedures, applied at start-up (CREATE OR ALTER)
+tests/ShiftWise.Api.Tests             xUnit tests against the services with EF's in-memory provider
+tests/ShiftWise.Api.SqlServerTests    integration tests on real SQL Server: procedures, concurrency, query plans
 client/                     Angular app (standalone components, signals)
 ```
 
@@ -100,6 +103,25 @@ A few decisions worth explaining:
 - **Rules live in services, not controllers.** Services take a `CurrentUser` record instead of `HttpContext`, so the tests call them directly without spinning up a web server. Role checks happen in both places: `[Authorize(Roles = ...)]` on the controller and `RequireManager()` in the service.
 - **Checking the swap at approval time.** The coworker's availability is checked again when the manager approves, not just when the request is made, because the schedule can change in between.
 - **Time handling.** Times are stored as the business's local time with no offset. That's simple and correct for a single-location business, but it would need to change for one spanning time zones.
+
+## T-SQL stored procedures and query tuning
+
+Two hot paths run as stored procedures on SQL Server (`src/ShiftWise.Api/Data/Sql`). They're thin-wrapped with ADO.NET in `Data/StoredProcedures.cs` with explicitly typed parameters (`datetime2`, `nvarchar(n)`) so SQL Server reuses one cached plan. The services call them when the provider is SQL Server and fall back to LINQ under the in-memory test provider.
+
+**`dbo.usp_HoursReport`**: the hours report. The grouping, `DATEDIFF_BIG` and rounding happen on the server, so one row per employee comes back instead of every shift. A `LEFT JOIN` keeps active employees with zero hours in the result.
+
+**`dbo.usp_CreateShift`**: fixes a race. The C# code checked for an overlapping shift and then inserted. Two managers booking the same person at the same moment could both pass the check. The procedure reads the employee's row `WITH (UPDLOCK, HOLDLOCK)` inside a transaction (with `SET XACT_ABORT ON`), which serializes bookings for that one employee without blocking anyone else. It then re-checks the overlap and inserts. Errors come back as `THROW 504xx` and are mapped to 400/404/409. A test fires 25 overlapping requests through `ShiftService` at once and checks that exactly one shift is saved. Shift *edits* still use the EF check-then-save path, so they aren't covered by this lock yet.
+
+**Indexes** (defined in `AppDbContext`, SQL Server `INCLUDE` columns):
+
+| Index | Used by | Why |
+|---|---|---|
+| `IX_Shifts_CompanyId_StartsAt` INCLUDE (`EmployeeId`, `EndsAt`) | hours report, schedule view | covering: a range seek with no key lookups |
+| `IX_Shifts_EmployeeId_StartsAt` INCLUDE (`EndsAt`) | overlap check | seek per employee; also serves the FK |
+
+The overlap check adds `StartsAt > @StartsAt - @MaxShiftHours`. That's always true for an overlapping shift (no shift is longer than 16 h), and it gives the seek a start bound, so it reads a few rows instead of the employee's whole history. A test with a 16-hour shift that started the day before confirms it doesn't miss real overlaps.
+
+`QueryPlanTests` load 100,000 shifts and check the **actual execution plans** (`SET STATISTICS XML`): an Index Seek on the right index, both ends of the range in the seek keys, and no key lookups or scans on `Shifts`. They also compare `SET STATISTICS IO` logical reads for the report against the same aggregate forced onto the clustered index, and fail if the covering index isn't at least 10x cheaper. If a later schema change drops an index or adds a lookup, CI fails.
 
 ## Not done yet
 
