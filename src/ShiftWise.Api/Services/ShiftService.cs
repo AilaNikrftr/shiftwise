@@ -44,6 +44,17 @@ public class ShiftService(AppDbContext db)
             Notes = CleanNotes(request.Notes)
         };
 
+        if (db.Database.IsSqlServer())
+        {
+            // The check above gives a friendly early error. The procedure repeats the
+            // overlap check under a per-employee lock, so two requests racing each
+            // other can't both book the same person.
+            shift.Id = await db.CreateShiftAsync(
+                shift.CompanyId, shift.EmployeeId, shift.StartsAt, shift.EndsAt,
+                shift.Position, shift.Notes, (int)MaxShiftLength.TotalHours);
+            return ToDto(shift);
+        }
+
         db.Shifts.Add(shift);
         await db.SaveChangesAsync();
 
