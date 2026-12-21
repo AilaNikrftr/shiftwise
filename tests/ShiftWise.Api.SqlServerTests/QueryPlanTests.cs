@@ -72,7 +72,7 @@ public class QueryPlanTests(SqlServerContainer server, ITestOutputHelper output)
         var plan = await CapturePlanAsync("""
             DECLARE @id int;
             EXEC dbo.usp_CreateShift @CompanyId = @c, @EmployeeId = @e,
-                 @StartsAt = '2031-06-01T09:00', @EndsAt = '2031-06-01T17:00',
+                 @StartsAt = '2031-06-01T09:00:00', @EndsAt = '2031-06-01T17:00:00',
                  @Position = N'Barista', @ShiftId = @id OUTPUT;
             """,
             new SqlParameter("@c", _companyId), new SqlParameter("@e", _employeeId));
