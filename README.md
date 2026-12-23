@@ -51,6 +51,7 @@ The sign-in page has buttons that fill these in.
 ```bash
 dotnet test ShiftWise.slnx      # API (unit + SQL Server integration tests; needs Docker)
 dotnet test tests/ShiftWise.Api.Tests   # unit tests only, no Docker
+dotnet test tests/ShiftWise.Api.KafkaTests   # Kafka pipeline tests (Docker, runs fine on Apple Silicon)
 cd client && npm test           # client
 ```
 
@@ -122,6 +123,35 @@ Two hot paths run as stored procedures on SQL Server (`src/ShiftWise.Api/Data/Sq
 The overlap check adds `StartsAt > @StartsAt - @MaxShiftHours`. That's always true for an overlapping shift (no shift is longer than 16 h), and it gives the seek a start bound, so it reads a few rows instead of the employee's whole history. A test with a 16-hour shift that started the day before confirms it doesn't miss real overlaps.
 
 `QueryPlanTests` load 100,000 shifts and check the **actual execution plans** (`SET STATISTICS XML`): an Index Seek on the right index, both ends of the range in the seek keys, and no key lookups or scans on `Shifts`. They also compare `SET STATISTICS IO` logical reads for the report against the same aggregate forced onto the clustered index, and fail if the covering index isn't at least 10x cheaper. In CI, one company's month of the 100,000 rows takes 5 logical reads with the covering seek against 859 for the clustered scan. If a later schema change drops an index or adds a lookup, CI fails.
+
+## Shift events on Kafka (transactional outbox)
+
+Every shift change is also published as an event, and a consumer keeps a payroll read model (`PayrollShifts`) up to date from those events. Code is in `src/ShiftWise.Api/Events`. It's off by default; set `Kafka:BootstrapServers` to turn it on.
+
+```
+ShiftService / usp_CreateShift ──(same transaction)──> OutboxMessages
+OutboxPublisher (background) ──> Kafka topic shiftwise.shift-events (key = shift id)
+ShiftEventConsumer ──> SqlPayrollProjection ──> PayrollShifts + ProcessedEvents
+                   └─ unparseable or keeps failing ──> shiftwise.shift-events.dlq
+```
+
+**Why an outbox.** Writing to the database and then to Kafka is two systems with no shared transaction: a crash in between loses the event, or sends one for a change that rolled back. Instead the event row goes into `OutboxMessages` in the same transaction as the change: `usp_CreateShift` inserts it with `FOR JSON PATH` before `COMMIT`, and updates/deletes add it to the same EF `SaveChanges`. A rejected booking (overlap, 50409) rolls back both.
+
+**Publisher.** Reads unpublished rows in id order and sends them with an idempotent producer (`enable.idempotence`, `acks=all`), so client retries can't duplicate or reorder messages in a partition. The key is the shift id, so all events for one shift go to one partition and arrive in order. A row is marked published only after Kafka acks it. If the process dies between the ack and that update, the row is sent again: **at-least-once** delivery.
+
+**Consumer.**
+- Auto-commit is off. The offset is committed only after the event is applied or parked in the dead-letter topic, so a crash means the message is read again, never skipped.
+- **Idempotent apply.** `SqlPayrollProjection` inserts the event id into `ProcessedEvents` (primary key, `UPDLOCK, HOLDLOCK` check) and upserts the read-model row in one transaction. A redelivered event is a no-op (`Duplicate`).
+- **Ordering guard.** Events carry the full shift state, and the outbox id doubles as a version. An event older than the one already applied to that shift is recorded but doesn't change the row (`Stale`).
+- **Retries + DLQ.** A failure to apply (database down, deadlock) is retried with exponential backoff (3 attempts by default). After that, or straight away for a message that can't be parsed, the original message goes to the DLQ with `dlq-reason`, `dlq-error`, `dlq-attempts` and `dlq-source` (topic/partition/offset) headers, and the consumer moves on, so one bad message can't block its partition.
+
+**Eventual consistency.** `PayrollShifts` lags `Shifts` by however long the pipeline takes, and it converges: the end-to-end test makes changes through `ShiftService`, publishes everything twice, consumes, and checks the read model matches the `Shifts` table row for row.
+
+**Tests.**
+- `tests/ShiftWise.Api.KafkaTests` (real Kafka broker via Testcontainers, runs on any machine with Docker): publisher keys and ordering, re-send after a simulated crash applied once, poison message to the DLQ with the next message still processed, transient failures retried then applied, permanent failure parked after max attempts, offsets resume after an uncommitted crash, late older event ignored.
+- `tests/ShiftWise.Api.SqlServerTests/OutboxAndProjectionTests.cs` (SQL Server + Kafka, reference run in CI): the procedure writes a parseable event atomically, a rejected booking writes none, update/delete events, duplicate/stale handling in SQL, 10 concurrent redeliveries applied exactly once, and the end-to-end convergence test.
+
+Not done: the outbox table isn't pruned yet, and there's no consumer lag metric.
 
 ## Not done yet
 

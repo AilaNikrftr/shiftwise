@@ -7,7 +7,9 @@ using Microsoft.IdentityModel.Tokens;
 using ShiftWise.Api.Auth;
 using ShiftWise.Api.Common;
 using ShiftWise.Api.Data;
+using Confluent.Kafka;
 using ShiftWise.Api.Domain;
+using ShiftWise.Api.Events;
 using ShiftWise.Api.Services;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -61,6 +63,21 @@ builder.Services.AddScoped<EmployeeService>();
 builder.Services.AddScoped<ShiftService>();
 builder.Services.AddScoped<SwapService>();
 builder.Services.AddScoped<ReportService>();
+
+// Shift events: transactional outbox -> Kafka -> payroll read model.
+// Off unless Kafka:BootstrapServers is set (see README, "Shift events on Kafka").
+var kafkaSection = builder.Configuration.GetSection("Kafka");
+builder.Services.Configure<KafkaOptions>(kafkaSection);
+var kafka = kafkaSection.Get<KafkaOptions>() ?? new KafkaOptions();
+if (!string.IsNullOrWhiteSpace(kafka.BootstrapServers))
+{
+    builder.Services.AddSingleton<IProducer<string, string>>(_ =>
+        new ProducerBuilder<string, string>(OutboxPublisher.ProducerConfig(kafka.BootstrapServers)).Build());
+    builder.Services.AddScoped<OutboxPublisher>();
+    builder.Services.AddScoped<IPayrollProjection, SqlPayrollProjection>();
+    builder.Services.AddHostedService<OutboxPublisherService>();
+    builder.Services.AddHostedService<ShiftEventConsumerService>();
+}
 
 var app = builder.Build();
 

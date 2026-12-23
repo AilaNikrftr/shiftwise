@@ -4,6 +4,7 @@ using ShiftWise.Api.Common;
 using ShiftWise.Api.Contracts;
 using ShiftWise.Api.Data;
 using ShiftWise.Api.Domain;
+using ShiftWise.Api.Events;
 
 namespace ShiftWise.Api.Services;
 
@@ -58,6 +59,11 @@ public class ShiftService(AppDbContext db)
         db.Shifts.Add(shift);
         await db.SaveChangesAsync();
 
+        // The in-memory provider has no transactions or procedure, so the outbox row
+        // is a second save here. On SQL Server the procedure writes it atomically.
+        db.OutboxMessages.Add(ShiftEvent.ToOutbox(ShiftEventTypes.Scheduled, shift, DateTime.UtcNow));
+        await db.SaveChangesAsync();
+
         return ToDto(shift);
     }
 
@@ -74,6 +80,8 @@ public class ShiftService(AppDbContext db)
         shift.Position = request.Position.Trim();
         shift.Notes = CleanNotes(request.Notes);
 
+        // Same SaveChanges = same transaction: the event exists only if the change commits.
+        db.OutboxMessages.Add(ShiftEvent.ToOutbox(ShiftEventTypes.Changed, shift, DateTime.UtcNow));
         await db.SaveChangesAsync();
         return ToDto(shift);
     }
@@ -84,6 +92,7 @@ public class ShiftService(AppDbContext db)
         var shift = await FindAsync(me, shiftId);
 
         db.Shifts.Remove(shift);
+        db.OutboxMessages.Add(ShiftEvent.ToOutbox(ShiftEventTypes.Cancelled, shift, DateTime.UtcNow));
         await db.SaveChangesAsync();
     }
 
