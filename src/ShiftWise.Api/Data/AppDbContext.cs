@@ -9,6 +9,9 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<User> Users => Set<User>();
     public DbSet<Shift> Shifts => Set<Shift>();
     public DbSet<SwapRequest> SwapRequests => Set<SwapRequest>();
+    public DbSet<OutboxMessage> OutboxMessages => Set<OutboxMessage>();
+    public DbSet<PayrollShift> PayrollShifts => Set<PayrollShift>();
+    public DbSet<ProcessedEvent> ProcessedEvents => Set<ProcessedEvent>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -53,6 +56,30 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
                 .WithMany()
                 .HasForeignKey(s => s.EmployeeId)
                 .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<OutboxMessage>(e =>
+        {
+            e.ToTable("OutboxMessages");
+            e.Property(m => m.Type).HasMaxLength(40).IsRequired();
+            e.Property(m => m.Payload).IsRequired();
+            // The publisher only ever reads unpublished rows in id order.
+            e.HasIndex(m => m.Id).HasFilter("[PublishedAt] IS NULL").HasDatabaseName("IX_OutboxMessages_Unpublished");
+        });
+
+        modelBuilder.Entity<PayrollShift>(e =>
+        {
+            e.ToTable("PayrollShifts");
+            e.HasKey(p => p.ShiftId);
+            e.Property(p => p.ShiftId).ValueGeneratedNever();
+            e.HasIndex(p => new { p.CompanyId, p.StartsAt });
+        });
+
+        modelBuilder.Entity<ProcessedEvent>(e =>
+        {
+            e.ToTable("ProcessedEvents");
+            e.HasKey(p => p.EventId);
+            e.Property(p => p.EventId).ValueGeneratedNever();
         });
 
         modelBuilder.Entity<SwapRequest>(e =>

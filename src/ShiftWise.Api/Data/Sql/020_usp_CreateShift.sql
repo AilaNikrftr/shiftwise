@@ -60,5 +60,22 @@ BEGIN
 
     SET @ShiftId = CAST(SCOPE_IDENTITY() AS int);
 
+    -- Transactional outbox: the event row commits or rolls back with the shift.
+    -- Column names match the C# ShiftEvent JSON (camelCase); eventId is stamped
+    -- by the publisher from the outbox identity.
+    DECLARE @Now datetime2 = SYSUTCDATETIME();
+    INSERT INTO dbo.OutboxMessages (ShiftId, Type, Payload, OccurredAt)
+    SELECT @ShiftId, N'ShiftScheduled',
+           (SELECT CAST(0 AS bigint)  AS eventId,
+                   N'ShiftScheduled'  AS [type],
+                   @ShiftId           AS shiftId,
+                   @CompanyId         AS companyId,
+                   @EmployeeId        AS employeeId,
+                   @StartsAt          AS startsAt,
+                   @EndsAt            AS endsAt,
+                   @Now               AS occurredAt
+            FOR JSON PATH, WITHOUT_ARRAY_WRAPPER),
+           @Now;
+
     COMMIT TRANSACTION;
 END
