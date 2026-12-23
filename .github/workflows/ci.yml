@@ -23,8 +23,10 @@ jobs:
       - name: Build
         run: dotnet build ShiftWise.slnx --no-restore --configuration Release
 
-      - name: Pull SQL Server image for the integration tests
-        run: docker pull mcr.microsoft.com/mssql/server:2022-latest
+      - name: Pull SQL Server and Kafka images for the integration tests
+        run: |
+          docker pull mcr.microsoft.com/mssql/server:2022-latest
+          docker pull confluentinc/cp-kafka:7.6.1
 
       - name: Test
         run: dotnet test ShiftWise.slnx --no-build --configuration Release --logger "console;verbosity=detailed"
