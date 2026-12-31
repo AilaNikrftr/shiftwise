@@ -61,6 +61,7 @@ builder.Services.AddScoped<EmployeeService>();
 builder.Services.AddScoped<ShiftService>();
 builder.Services.AddScoped<SwapService>();
 builder.Services.AddScoped<ReportService>();
+builder.Services.AddScoped<ShiftWise.Api.Xml.ScheduleXmlImporter>();
 
 var app = builder.Build();
 
