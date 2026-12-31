@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  ShiftWise schedule interchange format, version 1.
+  Used for both directions: GET /api/shifts/export.xml writes it and
+  POST /api/shifts/import reads it, so an exported week can be imported again.
+-->
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
+           xmlns="urn:shiftwise:schedule:v1"
+           targetNamespace="urn:shiftwise:schedule:v1"
+           elementFormDefault="qualified">
+
+  <!-- Shift times are the business's local time, so offsets like Z or -06:00 are rejected. -->
+  <xs:simpleType name="localDateTime">
+    <xs:restriction base="xs:dateTime">
+      <xs:pattern value="\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="email">
+    <xs:restriction base="xs:string">
+      <xs:maxLength value="200"/>
+      <xs:pattern value="[^@\s]+@[^@\s]+"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="position">
+    <xs:restriction base="xs:string">
+      <xs:minLength value="1"/>
+      <xs:maxLength value="60"/>
+      <xs:pattern value=".*\S.*"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="notes">
+    <xs:restriction base="xs:string">
+      <xs:maxLength value="500"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:complexType name="shift">
+    <xs:sequence>
+      <xs:element name="employeeEmail" type="email"/>
+      <xs:element name="start" type="localDateTime"/>
+      <xs:element name="end" type="localDateTime"/>
+      <xs:element name="position" type="position"/>
+      <xs:element name="notes" type="notes" minOccurs="0"/>
+    </xs:sequence>
+  </xs:complexType>
+
+  <xs:element name="schedule">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element name="shift" type="shift" minOccurs="0" maxOccurs="5000"/>
+      </xs:sequence>
+      <xs:attribute name="from" type="localDateTime" use="optional"/>
+      <xs:attribute name="to" type="localDateTime" use="optional"/>
+    </xs:complexType>
+  </xs:element>
+</xs:schema>

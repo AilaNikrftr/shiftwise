@@ -16,4 +16,8 @@
     </PackageReference>
   </ItemGroup>
 
+  <ItemGroup>
+    <EmbeddedResource Include="Xml\schedule.xsd" LogicalName="ShiftWise.Api.Xml.schedule.xsd" />
+  </ItemGroup>
+
 </Project>
